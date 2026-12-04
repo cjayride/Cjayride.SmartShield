@@ -12,6 +12,10 @@ namespace Cjayride.SmartShield
         private static ItemDrop.ItemData _lastRight;
         private static bool _wasSheathed;
         private static float _ignoreHotbarUnequipUntil;
+        private static bool _playerManualShield;
+        private static ItemDrop.ItemData _policyRight;
+        private static float _ignoreAutoEquipUntil;
+        private static int _hideHandItemsDepth;
 
         internal static void Baseline(Player player)
         {
@@ -19,17 +23,183 @@ namespace Cjayride.SmartShield
             _lastRight = right;
             _wasSheathed = IsSheathed(player);
             _previousWasRangedOrTwoHanded = right?.m_shared != null && IsRangedOrTwoHanded(right.m_shared.m_itemType);
+            ClearShieldHotbarPolicy();
         }
 
         internal static void NotifyHandsShown()
         {
             _ignoreHotbarUnequipUntil = Time.unscaledTime + 0.35f;
+            _ignoreAutoEquipUntil = 0f;
             Player player = Player.m_localPlayer;
             if (player != null)
             {
                 _lastRight = player.GetRightItem();
                 _wasSheathed = IsSheathed(player);
             }
+        }
+
+        internal static void BeginHideHandItems()
+        {
+            _hideHandItemsDepth++;
+        }
+
+        internal static void EndHideHandItems()
+        {
+            if (_hideHandItemsDepth > 0)
+            {
+                _hideHandItemsDepth--;
+            }
+        }
+
+        internal static void NotifyPlayerStowedShield(Humanoid humanoid)
+        {
+            _playerManualShield = false;
+            _policyRight = PolicyRight(humanoid);
+            _ignoreAutoEquipUntil = Time.unscaledTime + 0.4f;
+        }
+
+        internal static void AllowAutoEquipAgain()
+        {
+            _ignoreAutoEquipUntil = 0f;
+        }
+
+        internal static void NotifyPlayerManualShieldOn(Humanoid humanoid)
+        {
+            _playerManualShield = true;
+            _policyRight = PolicyRight(humanoid);
+            _ignoreAutoEquipUntil = 0f;
+        }
+
+        private static ItemDrop.ItemData PolicyRight(Humanoid humanoid)
+        {
+            if (humanoid == null)
+            {
+                return null;
+            }
+
+            ItemDrop.ItemData right = humanoid.GetRightItem();
+            if (right != null)
+            {
+                return right;
+            }
+
+            return humanoid.m_hiddenRightItem;
+        }
+
+        internal static void NotifyPlayerUnequippedShield(Humanoid humanoid, ItemDrop.ItemData item)
+        {
+            if (InternalChange || _hideHandItemsDepth > 0)
+            {
+                return;
+            }
+
+            if (item?.m_shared == null || item.m_shared.m_itemType != ItemDrop.ItemData.ItemType.Shield)
+            {
+                return;
+            }
+
+            NotifyPlayerStowedShield(humanoid);
+        }
+
+        internal static void ClearShieldHotbarPolicy()
+        {
+            _playerManualShield = false;
+            _policyRight = null;
+            _ignoreAutoEquipUntil = 0f;
+        }
+
+        /// <summary>
+        /// Returns true if vanilla UseHotbarItem / ToggleEquipped should be skipped
+        /// (shield was stowed). If the shield is not worn, records a manual-equip so
+        /// auto-stow (axe/torch/butcher) will not yank it off.
+        /// </summary>
+        internal static bool TryHandleShieldHotbar(Humanoid humanoid, ItemDrop.ItemData item)
+        {
+            if (humanoid == null || item?.m_shared == null
+                || item.m_shared.m_itemType != ItemDrop.ItemData.ItemType.Shield)
+            {
+                return false;
+            }
+
+            bool inHand = ReferenceEquals(humanoid.GetLeftItem(), item) || humanoid.IsItemEquiped(item);
+            bool onBack = IsHiddenLeftShield(humanoid, item);
+            if (inHand || onBack)
+            {
+                StowShieldToInventory(humanoid, item, onBack);
+                return true;
+            }
+
+            NotifyPlayerManualShieldOn(humanoid);
+            return false;
+        }
+
+        private static bool IsHiddenLeftShield(Humanoid humanoid, ItemDrop.ItemData item)
+        {
+            ItemDrop.ItemData hidden = humanoid.m_hiddenLeftItem;
+            if (hidden == null || hidden.m_shared == null
+                || hidden.m_shared.m_itemType != ItemDrop.ItemData.ItemType.Shield)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(hidden, item))
+            {
+                return true;
+            }
+
+            return hidden.m_gridPos.x == item.m_gridPos.x && hidden.m_gridPos.y == item.m_gridPos.y;
+        }
+
+        private static void StowShieldToInventory(Humanoid humanoid, ItemDrop.ItemData shield, bool fromBack)
+        {
+            NotifyPlayerStowedShield(humanoid);
+            InternalChange = true;
+            try
+            {
+                humanoid.UnequipItem(shield, true);
+                if (IsHiddenLeftShield(humanoid, shield) || ReferenceEquals(humanoid.m_hiddenLeftItem, shield))
+                {
+                    humanoid.m_hiddenLeftItem = null;
+                }
+
+                shield.m_equipped = false;
+                if (fromBack)
+                {
+                    ClearLeftBackVisual(humanoid);
+                }
+            }
+            finally
+            {
+                InternalChange = false;
+            }
+
+            Player player = humanoid as Player;
+            if (player != null)
+            {
+                _lastRight = player.GetRightItem();
+                _wasSheathed = IsSheathed(player);
+            }
+        }
+
+        private static void ClearLeftBackVisual(Humanoid humanoid)
+        {
+            VisEquipment vis = humanoid.m_visEquipment;
+            if (vis == null)
+            {
+                return;
+            }
+
+            vis.SetLeftBackItem(0, 0, 0);
+            if (vis.m_leftBackItemInstance != null)
+            {
+                UnityEngine.Object.Destroy(vis.m_leftBackItemInstance);
+                vis.m_leftBackItemInstance = null;
+            }
+
+            vis.m_currentLeftBackItemHash = 0;
+            vis.m_currentLeftBackItemVariant = 0;
+            vis.m_currentLeftBackItemQuality = 0;
+            vis.UpdateEquipmentVisuals();
         }
 
         /// <summary>Keep the shield when a spear (or other throwable one-hander) leaves the right hand mid-throw.</summary>
@@ -122,6 +292,8 @@ namespace Cjayride.SmartShield
                 return;
             }
 
+            ClearShieldHotbarPolicy();
+
             ItemDrop.ItemData left = player.GetLeftItem();
             if (left?.m_shared != null && left.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Shield)
             {
@@ -161,6 +333,15 @@ namespace Cjayride.SmartShield
             bool previousRanged = _previousWasRangedOrTwoHanded;
             _previousWasRangedOrTwoHanded = right?.m_shared != null && IsRangedOrTwoHanded(right.m_shared.m_itemType);
 
+            ItemDrop.ItemData rightKey = right ?? player.m_hiddenRightItem;
+            if (_playerManualShield
+                && right != null
+                && _policyRight != null
+                && !ReferenceEquals(rightKey, _policyRight))
+            {
+                _playerManualShield = false;
+            }
+
             if (IsSheathed(player))
             {
                 if (ModConfig.UnequipOnSheath.Value)
@@ -197,7 +378,7 @@ namespace Cjayride.SmartShield
 
             if (isTorch && !ModConfig.EquipShieldWithTorch.Value)
             {
-                if (left?.m_shared != null && left.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Shield)
+                if (!_playerManualShield && left?.m_shared != null && left.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Shield)
                 {
                     UnequipSilent(player, left);
                 }
@@ -212,7 +393,7 @@ namespace Cjayride.SmartShield
 
             if (ShouldStowShieldForRightHand(right))
             {
-                if (left?.m_shared != null && left.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Shield)
+                if (!_playerManualShield && left?.m_shared != null && left.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Shield)
                 {
                     UnequipSilent(player, left);
                 }
@@ -226,6 +407,11 @@ namespace Cjayride.SmartShield
             }
 
             if (left != null)
+            {
+                return;
+            }
+
+            if (Time.unscaledTime < _ignoreAutoEquipUntil)
             {
                 return;
             }

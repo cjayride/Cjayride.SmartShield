@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.22
+
+- Fix: hotbar shield key adds or removes the shield in inventory (in-hand or sheathed on back), without auto-re-equipping it on the same weapon.
+- Fix: manually equipping a shield on the hotbar keeps it equipped even with **Equip shield with a 1H axe** unchecked.
+- Fix: with **Equip shield with a 1H axe** checked, drawing or selecting an axe still auto-equips a shield.
+
 ## 1.0.21
 
 - **EquipShieldWithTorch** (default `false`): opt-in auto-equip (and stow when disabled) when a torch is in the right hand; toggle in Alt+S Behavior. Torches use Valheim's `ItemType.Torch`, not `OneHandedWeapon`.

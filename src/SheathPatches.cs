@@ -18,6 +18,23 @@ namespace Cjayride.SmartShield
         {
             return ModEnabled() && ModConfig.UnequipOnSheath != null && ModConfig.UnequipOnSheath.Value;
         }
+
+        internal static bool IsHandWeapon(ItemDrop.ItemData item)
+        {
+            if (item?.m_shared == null)
+            {
+                return false;
+            }
+
+            ItemDrop.ItemData.ItemType type = item.m_shared.m_itemType;
+            return type == ItemDrop.ItemData.ItemType.OneHandedWeapon
+                || type == ItemDrop.ItemData.ItemType.Torch
+                || type == ItemDrop.ItemData.ItemType.Bow
+                || type == ItemDrop.ItemData.ItemType.TwoHandedWeapon
+                || type == ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft
+                || type == ItemDrop.ItemData.ItemType.Tool
+                || type == ItemDrop.ItemData.ItemType.Attach_Atgeir;
+        }
     }
 
     /// <summary>
@@ -28,14 +45,26 @@ namespace Cjayride.SmartShield
     [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.HideHandItems))]
     internal static class PatchHideHandItems
     {
+        private static void Prefix()
+        {
+            ShieldService.BeginHideHandItems();
+        }
+
         private static void Postfix(Humanoid __instance, bool onlyRightHand)
         {
-            if (onlyRightHand || !PatchHelpers.IsLocal(__instance) || !PatchHelpers.SheathUnequipEnabled())
+            try
             {
-                return;
-            }
+                if (onlyRightHand || !PatchHelpers.IsLocal(__instance) || !PatchHelpers.SheathUnequipEnabled())
+                {
+                    return;
+                }
 
-            ShieldService.RetractShieldWhileSheathed(__instance);
+                ShieldService.RetractShieldWhileSheathed(__instance);
+            }
+            finally
+            {
+                ShieldService.EndHideHandItems();
+            }
         }
     }
 
@@ -69,11 +98,66 @@ namespace Cjayride.SmartShield
         }
     }
 
+    [HarmonyPatch(typeof(Player), "ToggleEquipped")]
+    [HarmonyPriority(Priority.First)]
+    internal static class PatchToggleEquipped
+    {
+        private static bool Prefix(Player __instance, ItemDrop.ItemData item, ref bool __result)
+        {
+            if (!PatchHelpers.IsLocal(__instance) || !PatchHelpers.ModEnabled())
+            {
+                return true;
+            }
+
+            if (!ShieldService.TryHandleShieldHotbar(__instance, item))
+            {
+                return true;
+            }
+
+            __result = true;
+            return false;
+        }
+    }
+
+    [HarmonyPatch(typeof(Player), nameof(Player.UseHotbarItem))]
+    [HarmonyPriority(Priority.First)]
+    internal static class PatchUseHotbarItem
+    {
+        private static bool Prefix(Player __instance, int index)
+        {
+            if (!PatchHelpers.IsLocal(__instance) || !PatchHelpers.ModEnabled())
+            {
+                return true;
+            }
+
+            Inventory inventory = __instance.GetInventory();
+            if (inventory == null)
+            {
+                return true;
+            }
+
+            ItemDrop.ItemData item = inventory.GetItemAt(index - 1, 0);
+            return !ShieldService.TryHandleShieldHotbar(__instance, item);
+        }
+    }
+
     [HarmonyPatch(typeof(Humanoid), nameof(Humanoid.EquipItem))]
     internal static class PatchEquipItem
     {
-        private static void Postfix(Humanoid __instance)
+        private static void Postfix(Humanoid __instance, ItemDrop.ItemData item)
         {
+            if (!ShieldService.InternalChange && item?.m_shared != null)
+            {
+                if (item.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Shield)
+                {
+                    ShieldService.NotifyPlayerManualShieldOn(__instance);
+                }
+                else if (PatchHelpers.IsHandWeapon(item))
+                {
+                    ShieldService.AllowAutoEquipAgain();
+                }
+            }
+
             ShieldService.OnLocalEquipmentChanged(__instance);
         }
     }
@@ -87,6 +171,8 @@ namespace Cjayride.SmartShield
             {
                 return;
             }
+
+            ShieldService.NotifyPlayerUnequippedShield(__instance, item);
 
             if (!IsThrowableOneHander(item))
             {

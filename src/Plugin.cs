@@ -10,7 +10,7 @@ namespace Cjayride.SmartShield
     {
         public const string PluginGUID = "cjayride.smartshield";
         public const string PluginName = "SmartShield";
-        public const string PluginVersion = "1.0.21";
+        public const string PluginVersion = "1.0.22";
 
         internal static Plugin Instance;
         internal static Harmony Harmony;
@@ -32,6 +32,8 @@ namespace Cjayride.SmartShield
             Harmony.PatchAll(typeof(PatchShowHandItems));
             Harmony.PatchAll(typeof(PatchEquipItem));
             Harmony.PatchAll(typeof(PatchUnequipItem));
+            Harmony.PatchAll(typeof(PatchToggleEquipped));
+            Harmony.PatchAll(typeof(PatchUseHotbarItem));
             Harmony.PatchAll(typeof(PatchOnAttackTrigger));
             Harmony.PatchAll(typeof(PatchPlayerTakeInput));
             Harmony.PatchAll(typeof(PatchControllerTakeInput));
